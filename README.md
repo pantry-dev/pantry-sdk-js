@@ -1,15 +1,5 @@
 # @shifyannnn/pantry-sdk
 
-TypeScript client untuk project Pantry: database, auth, storage, dan SQL editor
-read-only melalui HTTP API yang sama.
-
-Paket ini sebelumnya sering ditulis sebagai `@pantry/client` pada contoh lama.
-Nama paket di repo ini adalah `@shifyannnn/pantry-sdk`. Jika proyek Anda masih
-mengimpor `@pantry/client`, samakan nama paket dengan yang benar-benar terpasang
-pada lockfile/lingkungan Anda.
-
-## Konsep yang perlu diketahui sebelum coding
-
 ### Project URL
 
 URL project berbentuk:
@@ -53,7 +43,10 @@ bun add @shifyannnn/pantry-sdk
 import { createClient } from "@shifyannnn/pantry-sdk";
 
 // Project URL + anon (publishable) key from the console Connect page.
-const client = createClient("https://pantry.example.com/v1/projects/prj_…", ANON_KEY);
+const client = createClient(
+  "https://pantry.example.com/v1/projects/prj_…",
+  ANON_KEY,
+);
 
 // Database
 const { data: tasks } = await client
@@ -75,7 +68,9 @@ await client.auth.signOut();
 // Storage
 await client.storage.from("assets").upload("img/logo.png", file);
 const blob = await client.storage.from("assets").download("img/logo.png");
-const { signedUrl } = await client.storage.from("assets").signedUrl("img/logo.png", 3600);
+const { signedUrl } = await client.storage
+  .from("assets")
+  .signedUrl("img/logo.png", 3600);
 ```
 
 ---
@@ -129,7 +124,9 @@ SQL editor tersedia hanya pada service client:
 import { createServiceClient } from "@shifyannnn/pantry-sdk";
 
 const admin = createServiceClient(PROJECT_URL, SERVICE_KEY);
-const { columns, rows } = await admin.sql("SELECT _id, title FROM c_tasks LIMIT 10");
+const { columns, rows } = await admin.sql(
+  "SELECT _id, title FROM c_tasks LIMIT 10",
+);
 ```
 
 Aturan:
@@ -178,11 +175,15 @@ Bucket adalah tempat file. Path object dapat berisi folder:
 
 ```ts
 await client.storage.from("assets").upload("images/2026/logo.png", file);
-const blob = await client.storage.from("assets").download("images/2026/logo.png");
+const blob = await client.storage
+  .from("assets")
+  .download("images/2026/logo.png");
 
 // URL terbatas waktu untuk satu object; siapa pun yang memegang URL dapat membaca
 // sampai kedaluwarsa, jadi jangan buat masa berlaku sangat panjang untuk file sensitif.
-const { signedUrl } = await client.storage.from("assets").signedUrl("images/2026/logo.png", 3600);
+const { signedUrl } = await client.storage
+  .from("assets")
+  .signedUrl("images/2026/logo.png", 3600);
 ```
 
 Perilaku yang sering mengejutkan:
@@ -261,7 +262,7 @@ UTC, dan request ID.
   each one (the API has no bulk update). `insert` accepts an array and creates
   row by row. `delete()` needs a filter (or `byId`) and deletes matches.
 - Credentials: browsers keep the `pantry_auth_token` cookie (`credentials:
-  "include"`). Non-browser clients can pass `accessToken` or persist the
+"include"`). Non-browser clients can pass `accessToken` or persist the
   `refresh_token` from sign-in and call refresh according to the SDK version you
   use.
 - No CORS setup is needed for the default project URL: data-plane responses
