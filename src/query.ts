@@ -55,8 +55,6 @@ export class QueryBuilder<RowType = Row> implements PromiseLike<{ data: RowType[
   private mode: "select" | "insert" | "update" | "delete" = "select";
   private payload: unknown;
   private countRequested = false;
-  /** Set by `client.table()` to address native tables under /tables. */
-  mount: "collections" | "tables" = "collections";
 
   constructor(
     private readonly http: HttpClient,
@@ -171,7 +169,7 @@ export class QueryBuilder<RowType = Row> implements PromiseLike<{ data: RowType[
   }
 
   private rowsPath(suffix = ""): string {
-    return this.http.projectURL("database", `/${this.mount}/${encodeURIComponent(this.table)}/rows${suffix}`);
+    return this.http.projectURL("database", `/collections/${encodeURIComponent(this.table)}/rows${suffix}`);
   }
 
   private queryString(): string {

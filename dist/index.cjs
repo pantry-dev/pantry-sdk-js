@@ -150,6 +150,7 @@ var HttpClient = class {
   fetchImpl;
   accessToken;
   onToken;
+  serviceKeyFlag;
   constructor(options) {
     const trimmed = options.url.replace(/\/+$/, "");
     const projectMatch = /^(.*?)(\/v1\/projects\/[^/]+)\/?$/.exec(trimmed);
@@ -168,6 +169,11 @@ var HttpClient = class {
     this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.accessToken = options.accessToken;
     this.onToken = options.onToken;
+    this.serviceKeyFlag = options.serviceKey === true;
+  }
+  /** Whether this client was created as a privileged service client. */
+  isServiceKey() {
+    return this.serviceKeyFlag;
   }
   urlFor(path) {
     return `${this.baseUrl}${path.startsWith("/") ? path : `/${path}`}`;
@@ -291,8 +297,6 @@ var QueryBuilder = class {
   mode = "select";
   payload;
   countRequested = false;
-  /** Set by `client.table()` to address native tables under /tables. */
-  mount = "collections";
   add(field, op, value, values) {
     const mapped = OP_MAP[op] ?? op;
     if (mapped === "in" || mapped === "nin") {
@@ -385,7 +389,7 @@ var QueryBuilder = class {
     return this.execute().then(onfulfilled, onrejected);
   }
   rowsPath(suffix = "") {
-    return this.http.projectURL("database", `/${this.mount}/${encodeURIComponent(this.table)}/rows${suffix}`);
+    return this.http.projectURL("database", `/collections/${encodeURIComponent(this.table)}/rows${suffix}`);
   }
   queryString() {
     const params = {};
@@ -638,14 +642,23 @@ var PantryClient = class {
     return new QueryBuilder(this.http, table);
   }
   /**
-   * Query a raw PostgreSQL table (Plan 10 native tables) through the same
-   * builder, addressed by table name. Policies apply exactly like
-   * collections.
+   * Run one read-only SELECT inside this project's schema (service key
+   * only). The anon/client key cannot use this: the server refuses it with
+   * 403, so this throws locally with a clear message instead of a round
+   * trip. Use `createServiceClient` for SQL.
    */
-  table(table) {
-    const builder = new QueryBuilder(this.http, table);
-    builder.mount = "tables";
-    return builder;
+  async sql(query) {
+    if (!this.http.isServiceKey()) {
+      throw new Error(
+        "sql() requires a service (server) key: use createServiceClient(...). Never embed it in a browser."
+      );
+    }
+    const data = await this.http.request(
+      "POST",
+      this.http.projectURL("database", "/sql/query"),
+      { body: { sql: query } }
+    );
+    return { columns: data.columns ?? [], rows: data.rows ?? [] };
   }
   /** Open a realtime channel (requires the realtime module enabled). */
   channel(name, options = {}) {
@@ -660,7 +673,9 @@ function createClient(url, key, options = {}) {
   return new PantryClient(new HttpClient({ ...options, url, key }));
 }
 function createServiceClient(url, serviceKey, options = {}) {
-  return new PantryClient(new HttpClient({ ...options, url, key: serviceKey }));
+  return new PantryClient(
+    new HttpClient({ ...options, url, key: serviceKey, serviceKey: true })
+  );
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {

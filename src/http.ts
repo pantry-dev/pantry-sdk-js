@@ -24,6 +24,13 @@ export interface PantryClientOptions {
     refreshToken?: string;
     user?: unknown;
   }) => void;
+  /**
+   * Marks this client as holding a privileged service (server) key, set by
+   * `createServiceClient`. Privileged operations (the SQL editor) check it
+   * locally so an anon key fails fast with a clear message. The server
+   * still verifies the key kind on every request.
+   */
+  serviceKey?: boolean;
 }
 
 export interface RequestInitLike extends Omit<RequestInit, "body"> {
@@ -44,6 +51,7 @@ export class HttpClient {
   private readonly fetchImpl: typeof fetch;
   private readonly accessToken?: PantryClientOptions["accessToken"];
   readonly onToken?: PantryClientOptions["onToken"];
+  private readonly serviceKeyFlag: boolean;
 
   constructor(options: PantryClientOptions) {
     const trimmed = options.url.replace(/\/+$/, "");
@@ -63,6 +71,12 @@ export class HttpClient {
     this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.accessToken = options.accessToken;
     this.onToken = options.onToken;
+    this.serviceKeyFlag = options.serviceKey === true;
+  }
+
+  /** Whether this client was created as a privileged service client. */
+  isServiceKey(): boolean {
+    return this.serviceKeyFlag;
   }
 
   urlFor(path: string): string {

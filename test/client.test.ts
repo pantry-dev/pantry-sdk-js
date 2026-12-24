@@ -88,6 +88,34 @@ describe("createClient", () => {
     await expect(client.auth.getUser()).rejects.toMatchObject({ status: 403, code: "forbidden" });
   });
 
+  it("sql() runs on the service client and refuses the anon client", async () => {
+    let seenUrl = "";
+    const fetchFn = makeFetch((url) => {
+      seenUrl = url;
+      return jsonResponse({
+        request_id: "r7",
+        status: "success",
+        data: { columns: ["_id", "title"], rows: [{ _id: "rec_1", title: "hi" }], total: 1 },
+      });
+    });
+
+    const svc = createServiceClient("https://h/v1/projects/prj_1", "key_service", { fetch: fetchFn });
+    const result = await svc.sql("SELECT _id, title FROM c_tasks LIMIT 10");
+    expect(seenUrl).toBe("https://h/v1/projects/prj_1/database/sql/query");
+    expect(result.columns).toEqual(["_id", "title"]);
+    expect(result.rows).toHaveLength(1);
+
+    // The anon client refuses locally: no request is made at all.
+    let calls = 0;
+    const counting = makeFetch(() => {
+      calls += 1;
+      return jsonResponse({ request_id: "r8", status: "success", data: {} });
+    });
+    const anon = createClient("https://h/v1/projects/prj_1", "key_anon", { fetch: counting });
+    await expect(anon.sql("SELECT 1 AS ok")).rejects.toThrow(/service.*key/i);
+    expect(calls).toBe(0);
+  });
+
   it("storage upload hits the object path", async () => {
     let seenUrl = "";
     const fetchFn = makeFetch((url) => {

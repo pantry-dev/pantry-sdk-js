@@ -81,6 +81,13 @@ interface PantryClientOptions {
         refreshToken?: string;
         user?: unknown;
     }) => void;
+    /**
+     * Marks this client as holding a privileged service (server) key, set by
+     * `createServiceClient`. Privileged operations (the SQL editor) check it
+     * locally so an anon key fails fast with a clear message. The server
+     * still verifies the key kind on every request.
+     */
+    serviceKey?: boolean;
 }
 interface RequestInitLike extends Omit<RequestInit, "body"> {
     body?: unknown;
@@ -92,7 +99,10 @@ declare class HttpClient {
     private readonly fetchImpl;
     private readonly accessToken?;
     readonly onToken?: PantryClientOptions["onToken"];
+    private readonly serviceKeyFlag;
     constructor(options: PantryClientOptions);
+    /** Whether this client was created as a privileged service client. */
+    isServiceKey(): boolean;
     urlFor(path: string): string;
     projectURL(module: string, suffix?: string): string;
     private token;
@@ -154,8 +164,6 @@ declare class QueryBuilder<RowType = Row> implements PromiseLike<{
     private mode;
     private payload;
     private countRequested;
-    /** Set by `client.table()` to address native tables under /tables. */
-    mount: "collections" | "tables";
     constructor(http: HttpClient, table: string);
     private add;
     eq(field: string, value: unknown): this;
@@ -312,11 +320,15 @@ declare class PantryClient<DB = Database> {
     from<T extends TableName<DB>>(table: T): QueryBuilder<TableRow<DB, T>>;
     from(table: string): QueryBuilder<Row>;
     /**
-     * Query a raw PostgreSQL table (Plan 10 native tables) through the same
-     * builder, addressed by table name. Policies apply exactly like
-     * collections.
+     * Run one read-only SELECT inside this project's schema (service key
+     * only). The anon/client key cannot use this: the server refuses it with
+     * 403, so this throws locally with a clear message instead of a round
+     * trip. Use `createServiceClient` for SQL.
      */
-    table(table: string): QueryBuilder<Row>;
+    sql(query: string): Promise<{
+        columns: string[];
+        rows: Record<string, unknown>[];
+    }>;
     /** Open a realtime channel (requires the realtime module enabled). */
     channel(name: string, options?: ReliableChannelOptions): RealtimeChannel;
     /** Raw escape hatch for service-side administration (collections, buckets). */

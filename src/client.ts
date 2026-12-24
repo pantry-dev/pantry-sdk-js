@@ -34,14 +34,23 @@ export class PantryClient<DB = Database> {
   }
 
   /**
-   * Query a raw PostgreSQL table (Plan 10 native tables) through the same
-   * builder, addressed by table name. Policies apply exactly like
-   * collections.
+   * Run one read-only SELECT inside this project's schema (service key
+   * only). The anon/client key cannot use this: the server refuses it with
+   * 403, so this throws locally with a clear message instead of a round
+   * trip. Use `createServiceClient` for SQL.
    */
-  table(table: string): QueryBuilder<Row> {
-    const builder = new QueryBuilder<Row>(this.http, table);
-    builder.mount = "tables";
-    return builder;
+  async sql(query: string): Promise<{ columns: string[]; rows: Record<string, unknown>[] }> {
+    if (!this.http.isServiceKey()) {
+      throw new Error(
+        "sql() requires a service (server) key: use createServiceClient(...). Never embed it in a browser.",
+      );
+    }
+    const data = await this.http.request<{ columns: string[]; rows: Record<string, unknown>[] }>(
+      "POST",
+      this.http.projectURL("database", "/sql/query"),
+      { body: { sql: query } },
+    );
+    return { columns: data.columns ?? [], rows: data.rows ?? [] };
   }
 
   /** Open a realtime channel (requires the realtime module enabled). */
@@ -77,5 +86,7 @@ export function createServiceClient<DB = Database>(
   serviceKey: string,
   options: Omit<PantryClientOptions, "url" | "key"> = {},
 ): PantryClient<DB> {
-  return new PantryClient<DB>(new HttpClient({ ...options, url, key: serviceKey }));
+  return new PantryClient<DB>(
+    new HttpClient({ ...options, url, key: serviceKey, serviceKey: true }),
+  );
 }
