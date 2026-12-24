@@ -26,6 +26,7 @@ __export(index_exports, {
   PantryClient: () => PantryClient,
   PantryError: () => PantryError,
   QueryBuilder: () => QueryBuilder,
+  RealtimeChannel: () => RealtimeChannel,
   StorageClient: () => StorageClient,
   createClient: () => createClient,
   createServiceClient: () => createServiceClient
@@ -290,6 +291,8 @@ var QueryBuilder = class {
   mode = "select";
   payload;
   countRequested = false;
+  /** Set by `client.table()` to address native tables under /tables. */
+  mount = "collections";
   add(field, op, value, values) {
     const mapped = OP_MAP[op] ?? op;
     if (mapped === "in" || mapped === "nin") {
@@ -382,7 +385,7 @@ var QueryBuilder = class {
     return this.execute().then(onfulfilled, onrejected);
   }
   rowsPath(suffix = "") {
-    return this.http.projectURL("database", `/collections/${encodeURIComponent(this.table)}/rows${suffix}`);
+    return this.http.projectURL("database", `/${this.mount}/${encodeURIComponent(this.table)}/rows${suffix}`);
   }
   queryString() {
     const params = {};
@@ -454,6 +457,80 @@ var QueryBuilder = class {
   }
 };
 
+// src/realtime.ts
+var RealtimeChannel = class {
+  constructor(http, name, options = {}) {
+    this.http = http;
+    this.name = name;
+    this.options = options;
+  }
+  http;
+  name;
+  options;
+  handlers = /* @__PURE__ */ new Map();
+  source = null;
+  on(type, filter, cb) {
+    void type;
+    const key = `${filter.table ?? this.name}|${filter.event ?? "*"}`;
+    const list = this.handlers.get(key) ?? [];
+    list.push(cb);
+    this.handlers.set(key, list);
+    return this;
+  }
+  async subscribe() {
+    const filter = [...this.handlers.keys()][0];
+    const [table, event] = (filter ?? "*|*").split("|");
+    const params = new URLSearchParams({
+      table: table || this.name,
+      ...event && event !== "*" ? { event } : {},
+      ...this.options.clientID ? { client: this.options.clientID } : {}
+    });
+    const url = `${this.http.projectURL("realtime", "/subscribe")}?${params.toString()}`;
+    const Ctor = this.options.eventSource ?? globalThis.EventSource;
+    if (!Ctor) {
+      throw new PantryError("EventSource is not available in this environment", 0);
+    }
+    this.source = new Ctor(url, { withCredentials: true });
+    for (const kind of ["INSERT", "UPDATE", "DELETE", "broadcast"]) {
+      this.source.addEventListener(kind, (e) => {
+        let payload;
+        try {
+          payload = JSON.parse(e.data);
+        } catch {
+          return;
+        }
+        this.dispatch(payload);
+      });
+    }
+    return this;
+  }
+  dispatch(payload) {
+    for (const [key, cbs] of this.handlers) {
+      const [table, event] = key.split("|");
+      if (table && table !== "*" && table !== payload.table) continue;
+      if (event && event !== "*" && event !== payload.type) continue;
+      for (const cb of cbs) cb(payload);
+    }
+  }
+  /** Broadcast a custom event to everyone subscribed to `channel`. */
+  async send(event, payload = {}) {
+    await this.http.request("POST", this.http.projectURL("realtime", "/broadcast"), {
+      body: { channel: this.name, event, payload }
+    });
+  }
+  async presence() {
+    const data = await this.http.request(
+      "GET",
+      this.http.projectURL("realtime", `/presence?channel=${encodeURIComponent(this.name)}`)
+    );
+    return data.presence ?? {};
+  }
+  unsubscribe() {
+    this.source?.close();
+    this.source = null;
+  }
+};
+
 // src/storage.ts
 var StorageClient = class {
   constructor(http) {
@@ -472,7 +549,22 @@ var StorageClient = class {
   }
   async createBucket(name, opts = {}) {
     return this.http.request("POST", this.http.projectURL("storage", "/buckets"), {
-      body: { name, ...opts.maxFileMB !== void 0 ? { max_file_mb: opts.maxFileMB } : {} }
+      body: {
+        name,
+        ...opts.maxFileMB !== void 0 ? { max_file_mb: opts.maxFileMB } : {},
+        ...opts.public !== void 0 ? { public: opts.public } : {},
+        ...opts.allowedMimes !== void 0 ? { allowed_mimes: opts.allowedMimes } : {}
+      }
+    });
+  }
+  async updateBucket(name, patch) {
+    return this.http.request("PATCH", this.http.projectURL("storage", `/buckets/${encodeURIComponent(name)}`), {
+      body: {
+        ...patch.name !== void 0 ? { name: patch.name } : {},
+        ...patch.maxFileMB !== void 0 ? { max_file_mb: patch.maxFileMB } : {},
+        ...patch.public !== void 0 ? { public: patch.public } : {},
+        ...patch.allowedMimes !== void 0 ? { allowed_mimes: patch.allowedMimes } : {}
+      }
     });
   }
 };
@@ -514,14 +606,14 @@ var BucketClient = class {
     });
   }
   /**
-   * Mint a signed URL (requires the backend signed-URL endpoint). When the
-   * server does not implement it, an explanatory error is thrown.
+   * Mint a signed URL. The object path travels in the body because the
+   * object route is a catch-all (`*key`) and Gin forbids a suffix after it.
    */
   async signedUrl(path, expiresIn = 3600) {
     const data = await this.http.request(
       "POST",
-      this.url(`${storagePath(this.bucket, path)}/signed-url`),
-      { body: { expires_in: expiresIn } }
+      this.url(`/buckets/${encodeURIComponent(this.bucket)}/signed-url`),
+      { body: { path, expires_in: expiresIn } }
     );
     const signed = data.signed_url ?? data.url ?? "";
     return {
@@ -545,6 +637,20 @@ var PantryClient = class {
   from(table) {
     return new QueryBuilder(this.http, table);
   }
+  /**
+   * Query a raw PostgreSQL table (Plan 10 native tables) through the same
+   * builder, addressed by table name. Policies apply exactly like
+   * collections.
+   */
+  table(table) {
+    const builder = new QueryBuilder(this.http, table);
+    builder.mount = "tables";
+    return builder;
+  }
+  /** Open a realtime channel (requires the realtime module enabled). */
+  channel(name, options = {}) {
+    return new RealtimeChannel(this.http, name, options);
+  }
   /** Raw escape hatch for service-side administration (collections, buckets). */
   get httpClient() {
     return this.http;
@@ -564,6 +670,7 @@ function createServiceClient(url, serviceKey, options = {}) {
   PantryClient,
   PantryError,
   QueryBuilder,
+  RealtimeChannel,
   StorageClient,
   createClient,
   createServiceClient

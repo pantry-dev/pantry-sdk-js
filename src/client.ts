@@ -1,6 +1,7 @@
 import { AuthClient } from "./auth";
 import { HttpClient, type PantryClientOptions } from "./http";
 import { QueryBuilder } from "./query";
+import { RealtimeChannel, type ReliableChannelOptions } from "./realtime";
 import { StorageClient } from "./storage";
 import type { Row } from "./types";
 
@@ -30,6 +31,22 @@ export class PantryClient<DB = Database> {
   from(table: string): QueryBuilder<Row>;
   from(table: string): QueryBuilder<Row> {
     return new QueryBuilder<Row>(this.http, table);
+  }
+
+  /**
+   * Query a raw PostgreSQL table (Plan 10 native tables) through the same
+   * builder, addressed by table name. Policies apply exactly like
+   * collections.
+   */
+  table(table: string): QueryBuilder<Row> {
+    const builder = new QueryBuilder<Row>(this.http, table);
+    builder.mount = "tables";
+    return builder;
+  }
+
+  /** Open a realtime channel (requires the realtime module enabled). */
+  channel(name: string, options: ReliableChannelOptions = {}): RealtimeChannel {
+    return new RealtimeChannel(this.http, name, options);
   }
 
   /** Raw escape hatch for service-side administration (collections, buckets). */

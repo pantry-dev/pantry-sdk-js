@@ -29,9 +29,31 @@ export class StorageClient {
     return data.items ?? [];
   }
 
-  async createBucket(name: string, opts: { maxFileMB?: number } = {}): Promise<Bucket> {
+  async createBucket(
+    name: string,
+    opts: { maxFileMB?: number; public?: boolean; allowedMimes?: string[] } = {},
+  ): Promise<Bucket> {
     return this.http.request<Bucket>("POST", this.http.projectURL("storage", "/buckets"), {
-      body: { name, ...(opts.maxFileMB !== undefined ? { max_file_mb: opts.maxFileMB } : {}) },
+      body: {
+        name,
+        ...(opts.maxFileMB !== undefined ? { max_file_mb: opts.maxFileMB } : {}),
+        ...(opts.public !== undefined ? { public: opts.public } : {}),
+        ...(opts.allowedMimes !== undefined ? { allowed_mimes: opts.allowedMimes } : {}),
+      },
+    });
+  }
+
+  async updateBucket(
+    name: string,
+    patch: { name?: string; maxFileMB?: number; public?: boolean; allowedMimes?: string[] },
+  ): Promise<Bucket> {
+    return this.http.request<Bucket>("PATCH", this.http.projectURL("storage", `/buckets/${encodeURIComponent(name)}`), {
+      body: {
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.maxFileMB !== undefined ? { max_file_mb: patch.maxFileMB } : {}),
+        ...(patch.public !== undefined ? { public: patch.public } : {}),
+        ...(patch.allowedMimes !== undefined ? { allowed_mimes: patch.allowedMimes } : {}),
+      },
     });
   }
 }
@@ -79,14 +101,14 @@ export class BucketClient {
   }
 
   /**
-   * Mint a signed URL (requires the backend signed-URL endpoint). When the
-   * server does not implement it, an explanatory error is thrown.
+   * Mint a signed URL. The object path travels in the body because the
+   * object route is a catch-all (`*key`) and Gin forbids a suffix after it.
    */
   async signedUrl(path: string, expiresIn = 3600): Promise<SignedUrlResult> {
     const data = await this.http.request<SignedUrlResponse>(
       "POST",
-      this.url(`${storagePath(this.bucket, path)}/signed-url`),
-      { body: { expires_in: expiresIn } },
+      this.url(`/buckets/${encodeURIComponent(this.bucket)}/signed-url`),
+      { body: { path, expires_in: expiresIn } },
     );
     const signed = data.signed_url ?? data.url ?? "";
     return {

@@ -154,6 +154,8 @@ declare class QueryBuilder<RowType = Row> implements PromiseLike<{
     private mode;
     private payload;
     private countRequested;
+    /** Set by `client.table()` to address native tables under /tables. */
+    mount: "collections" | "tables";
     constructor(http: HttpClient, table: string);
     private add;
     eq(field: string, value: unknown): this;
@@ -198,6 +200,53 @@ declare class QueryBuilder<RowType = Row> implements PromiseLike<{
     private listForUpdate;
 }
 
+type PostgresChangeEvent = "INSERT" | "UPDATE" | "DELETE" | "*";
+interface PostgresChange {
+    type: string;
+    module?: string;
+    table: string;
+    record?: Record<string, unknown> | null;
+    old_record?: Record<string, unknown> | null;
+    path?: string;
+}
+interface ReliableChannelOptions {
+    /** Stable client id for presence; generated when omitted. */
+    clientID?: string;
+    /** Custom EventSource constructor (tests, React Native polyfill). */
+    eventSource?: typeof EventSource;
+}
+type Handler = (payload: PostgresChange) => void;
+/**
+ * A realtime channel (Supabase-shaped), backed by SSE in v1.
+ *
+ * ```ts
+ * const channel = client.channel("tasks-live")
+ *   .on("postgres_changes", { event: "INSERT", table: "tasks" }, (payload) => {
+ *     console.log(payload.record);
+ *   })
+ *   .subscribe();
+ * ```
+ */
+declare class RealtimeChannel {
+    private readonly http;
+    private readonly name;
+    private readonly options;
+    private handlers;
+    private source;
+    constructor(http: HttpClient, name: string, options?: ReliableChannelOptions);
+    on(type: "postgres_changes" | "broadcast" | "presence", filter: {
+        event?: PostgresChangeEvent | string;
+        table?: string;
+        channel?: string;
+    }, cb: Handler): this;
+    subscribe(): Promise<this>;
+    private dispatch;
+    /** Broadcast a custom event to everyone subscribed to `channel`. */
+    send(event: string, payload?: Record<string, unknown>): Promise<void>;
+    presence(): Promise<Record<string, unknown>>;
+    unsubscribe(): void;
+}
+
 interface SignedUrlResult {
     signedUrl: string;
     path: string;
@@ -210,6 +259,14 @@ declare class StorageClient {
     listBuckets(): Promise<Bucket[]>;
     createBucket(name: string, opts?: {
         maxFileMB?: number;
+        public?: boolean;
+        allowedMimes?: string[];
+    }): Promise<Bucket>;
+    updateBucket(name: string, patch: {
+        name?: string;
+        maxFileMB?: number;
+        public?: boolean;
+        allowedMimes?: string[];
     }): Promise<Bucket>;
 }
 declare class BucketClient {
@@ -228,8 +285,8 @@ declare class BucketClient {
     remove(path: string): Promise<void>;
     move(from: string, to: string): Promise<StorageObject>;
     /**
-     * Mint a signed URL (requires the backend signed-URL endpoint). When the
-     * server does not implement it, an explanatory error is thrown.
+     * Mint a signed URL. The object path travels in the body because the
+     * object route is a catch-all (`*key`) and Gin forbids a suffix after it.
      */
     signedUrl(path: string, expiresIn?: number): Promise<SignedUrlResult>;
 }
@@ -254,6 +311,14 @@ declare class PantryClient<DB = Database> {
     constructor(http: HttpClient);
     from<T extends TableName<DB>>(table: T): QueryBuilder<TableRow<DB, T>>;
     from(table: string): QueryBuilder<Row>;
+    /**
+     * Query a raw PostgreSQL table (Plan 10 native tables) through the same
+     * builder, addressed by table name. Policies apply exactly like
+     * collections.
+     */
+    table(table: string): QueryBuilder<Row>;
+    /** Open a realtime channel (requires the realtime module enabled). */
+    channel(name: string, options?: ReliableChannelOptions): RealtimeChannel;
     /** Raw escape hatch for service-side administration (collections, buckets). */
     get httpClient(): HttpClient;
 }
@@ -277,4 +342,4 @@ declare class PantryError extends Error {
     constructor(message: string, status: number, code?: string, requestId?: string);
 }
 
-export { AuthClient, type Bucket, BucketClient, type BucketView, type Database, HttpClient, type ListResult, PantryClient, type PantryClientOptions, PantryError, type PantrySession, type PantryUser, QueryBuilder, type Row, type SignedUrlResult, StorageClient, type StorageObject, type TokenPayload, createClient, createServiceClient };
+export { AuthClient, type Bucket, BucketClient, type BucketView, type Database, HttpClient, type ListResult, PantryClient, type PantryClientOptions, PantryError, type PantrySession, type PantryUser, type PostgresChange, type PostgresChangeEvent, QueryBuilder, RealtimeChannel, type Row, type SignedUrlResult, StorageClient, type StorageObject, type TokenPayload, createClient, createServiceClient };
