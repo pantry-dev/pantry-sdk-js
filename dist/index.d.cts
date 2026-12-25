@@ -50,6 +50,47 @@ interface StorageObject {
     created_at: string;
     updated_at: string;
 }
+type FieldType = "string" | "text" | "integer" | "float" | "boolean" | "datetime" | "json";
+/** A collection field as accepted by createCollection/addField. */
+interface FieldInput {
+    name: string;
+    type: FieldType;
+    required?: boolean;
+    unique?: boolean;
+    default?: string;
+}
+interface CollectionField extends FieldInput {
+    required: boolean;
+    unique: boolean;
+    position: number;
+}
+interface Collection {
+    id: string;
+    name: string;
+    fields: CollectionField[];
+    created_at: string;
+    updated_at: string;
+}
+type PermissionAction = "create" | "read" | "update" | "delete";
+/** Row-policy filter group (`using`/`check`), e.g. `{"op":"and","conditions":[...]}`. */
+type PolicyFilter = Record<string, unknown>;
+interface Permission {
+    collection: string;
+    subject_type: string;
+    subject_id: string;
+    actions: PermissionAction[];
+    created_at: string;
+    using?: PolicyFilter;
+    check?: PolicyFilter;
+}
+interface SetPermissionInput {
+    subjectType: "user" | "team" | "any" | "anon" | "authenticated";
+    /** Required for user/team; ignored (stored as "*") for any/anon/authenticated. */
+    subjectId?: string;
+    actions: PermissionAction[];
+    using?: PolicyFilter;
+    check?: PolicyFilter;
+}
 interface BucketView extends Omit<Bucket, "max_file_mb"> {
     max_file_mb: number | null;
     objects: StorageObject[];
@@ -157,6 +198,7 @@ declare class QueryBuilder<RowType = Row> implements PromiseLike<{
     private readonly http;
     private readonly table;
     private conditions;
+    private groupOp;
     private sorts;
     private rangeFrom?;
     private rangeCount?;
@@ -176,6 +218,12 @@ declare class QueryBuilder<RowType = Row> implements PromiseLike<{
     in(field: string, values: unknown[]): this;
     is(field: string, value: unknown): this;
     isNot(field: string, value: unknown): this;
+    /**
+     * Combine every condition added so far with OR instead of AND. The API
+     * filter is one flat group, so this flips the whole group: there is no
+     * mixed AND/OR nesting.
+     */
+    or(): this;
     order(field: string, opts?: {
         ascending?: boolean;
     }): this;
@@ -336,6 +384,25 @@ declare class PantryClient<DB = Database> {
     }>;
     /** Open a realtime channel (requires the realtime module enabled). */
     channel(name: string, options?: ReliableChannelOptions): RealtimeChannel;
+    /** List the project's collections with their fields. */
+    listCollections(): Promise<Collection[]>;
+    /** Fetch one collection (with fields) by name. */
+    getCollection(name: string): Promise<Collection>;
+    /** Create a collection with the given fields. */
+    createCollection(name: string, fields: FieldInput[]): Promise<Collection>;
+    /** Delete a collection and all of its rows. */
+    deleteCollection(name: string): Promise<void>;
+    /** Add one field to an existing collection; returns the updated collection. */
+    addField(collection: string, field: FieldInput): Promise<Collection>;
+    /** List the grants (permissions) of one collection. */
+    listPermissions(collection: string): Promise<Permission[]>;
+    /** Create or replace one subject's grant on a collection. */
+    setPermissions(collection: string, permission: SetPermissionInput): Promise<Permission>;
+    /**
+     * Remove every grant of one subject on a collection. For the `any`,
+     * `anon`, and `authenticated` role subjects, omit subjectId (stored as "*").
+     */
+    deletePermissions(collection: string, subjectType: SetPermissionInput["subjectType"], subjectId?: string): Promise<void>;
     /** Raw escape hatch for service-side administration (collections, buckets). */
     get httpClient(): HttpClient;
 }
@@ -359,4 +426,4 @@ declare class PantryError extends Error {
     constructor(message: string, status: number, code?: string, requestId?: string);
 }
 
-export { AuthClient, type Bucket, BucketClient, type BucketView, type Database, HttpClient, type ListResult, PantryClient, type PantryClientOptions, PantryError, type PantrySession, type PantryUser, type PostgresChange, type PostgresChangeEvent, QueryBuilder, RealtimeChannel, type Row, type SignedUrlResult, StorageClient, type StorageObject, type TokenPayload, createClient, createServiceClient };
+export { AuthClient, type Bucket, BucketClient, type BucketView, type Collection, type CollectionField, type Database, type FieldInput, type FieldType, HttpClient, type ListResult, PantryClient, type PantryClientOptions, PantryError, type PantrySession, type PantryUser, type Permission, type PermissionAction, type PolicyFilter, type PostgresChange, type PostgresChangeEvent, QueryBuilder, RealtimeChannel, type Row, type SetPermissionInput, type SignedUrlResult, StorageClient, type StorageObject, type TokenPayload, createClient, createServiceClient };

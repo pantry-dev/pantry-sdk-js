@@ -77,23 +77,16 @@ describe.skipIf(!BASE)("integration against a real Pantry server", () => {
     expect(anonKey).toMatch(/^key_/);
     expect(serviceKey).toMatch(/^key_/);
 
-    // The SDK cannot create collections; schema goes through the REST API
-    // with the service key, exactly as a server-side setup script would.
-    const collection = await call(`/v1/projects/${projectID}/database/collections`, {
-      method: "POST",
-      headers: { "X-Pantry-Key": serviceKey },
-      body: JSON.stringify({
-        name: "tasks",
-        fields: [
-          { name: "title", type: "string", required: true },
-          { name: "done", type: "boolean" },
-        ],
-      }),
-    });
-    expect(collection.status, JSON.stringify(collection.body)).toBe(201);
-
     service = createServiceClient(projectURL, serviceKey);
     anon = createClient(projectURL, anonKey);
+
+    // Schema goes through the service client's typed collections API.
+    const collection = await service.createCollection("tasks", [
+      { name: "title", type: "string", required: true },
+      { name: "done", type: "boolean" },
+    ]);
+    expect(collection.name).toBe("tasks");
+    expect(collection.fields.map((f) => f.name)).toEqual(["title", "done"]);
   }, 30_000);
 
   afterAll(async () => {
@@ -142,5 +135,37 @@ describe.skipIf(!BASE)("integration against a real Pantry server", () => {
     await service.from("tasks").delete().eq("done", true);
     const remaining = await service.from("tasks").select();
     expect(remaining.count).toBe(0);
+  });
+
+  it("manages schema through the SDK", async () => {
+    const notes = await service.createCollection("notes", [{ name: "body", type: "string", required: true }]);
+    expect(notes.fields).toHaveLength(1);
+
+    const names = (await service.listCollections()).map((c) => c.name);
+    expect(names).toContain("notes");
+
+    const updated = await service.addField("notes", { name: "pinned", type: "boolean" });
+    expect(updated.fields.map((f) => f.name)).toEqual(["body", "pinned"]);
+
+    const fetched = await service.getCollection("notes");
+    expect(fetched.id).toBe(notes.id);
+
+    await service.deleteCollection("notes");
+    await expect(service.getCollection("notes")).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("grants and revokes anon read through the SDK permissions API", async () => {
+    await service.setPermissions("tasks", { subjectType: "anon", actions: ["read"] });
+    const perms = await service.listPermissions("tasks");
+    expect(perms).toHaveLength(1);
+    expect(perms[0]).toMatchObject({ subject_type: "anon", subject_id: "*" });
+
+    // The same anon client that was denied earlier can now read (0 rows left).
+    const seen = await anon.from("tasks").select();
+    expect(seen.count).toBe(0);
+
+    await service.deletePermissions("tasks", "anon");
+    expect(await service.listPermissions("tasks")).toHaveLength(0);
+    await expect(anon.from("tasks").select()).rejects.toMatchObject({ status: 403 });
   });
 });

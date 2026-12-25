@@ -117,6 +117,99 @@ describe("createClient", () => {
     expect(count).toBe(42);
   });
 
+  it("or() flips the whole filter group to OR", async () => {
+    let seenUrl = "";
+    const fetchFn = makeFetch((url) => {
+      seenUrl = url;
+      return jsonResponse({
+        request_id: "r6",
+        status: "success",
+        data: { items: [], total: 0, limit: 25, offset: 0 },
+      });
+    });
+    const client = createClient("https://h/v1/projects/prj_1", "key_anon", { fetch: fetchFn });
+    await client.from("tasks").eq("done", false).eq("title", "x").or();
+    const filter = JSON.parse(new URL(seenUrl).searchParams.get("filter") ?? "{}") as {
+      op: string;
+      conditions: unknown[];
+    };
+    expect(filter.op).toBe("or");
+    expect(filter.conditions).toHaveLength(2);
+  });
+
+  it("schema methods hit the collections endpoints", async () => {
+    const seen: { method: string; url: string; body: string }[] = [];
+    const fetchFn = makeFetch((url, init) => {
+      seen.push({ method: init.method ?? "", url, body: String(init.body ?? "") });
+      if (init.method === "GET" && url.endsWith("/collections")) {
+        return jsonResponse({
+          request_id: "r",
+          status: "success",
+          data: { items: [{ id: "col_1", name: "tasks", fields: [] }], total: 1, limit: 1, offset: 0 },
+        });
+      }
+      return jsonResponse({
+        request_id: "r",
+        status: "success",
+        data: { id: "col_1", name: "tasks", fields: [{ name: "title", type: "string" }] },
+      }, init.method === "POST" ? 201 : 200);
+    });
+    const client = createServiceClient("https://h/v1/projects/prj_1", "key_service", { fetch: fetchFn });
+
+    const collections = await client.listCollections();
+    expect(collections.map((c) => c.name)).toEqual(["tasks"]);
+
+    const created = await client.createCollection("tasks", [{ name: "title", type: "string", required: true }]);
+    expect(created.name).toBe("tasks");
+    expect(seen[1].method).toBe("POST");
+    expect(seen[1].url).toContain("/database/collections");
+    expect(JSON.parse(seen[1].body)).toEqual({
+      name: "tasks",
+      fields: [{ name: "title", type: "string", required: true }],
+    });
+
+    await client.addField("tasks", { name: "done", type: "boolean" });
+    expect(seen[2].method).toBe("POST");
+    expect(seen[2].url).toContain("/database/collections/tasks/fields");
+    expect(JSON.parse(seen[2].body)).toEqual({ name: "done", type: "boolean" });
+
+    await client.deleteCollection("tasks");
+    expect(seen[3].method).toBe("DELETE");
+    expect(seen[3].url).toContain("/database/collections/tasks");
+  });
+
+  it("permission methods hit the permissions endpoints and normalize role subjects", async () => {
+    const seen: { method: string; url: string; body: string }[] = [];
+    const fetchFn = makeFetch((url, init) => {
+      seen.push({ method: init.method ?? "", url, body: String(init.body ?? "") });
+      if (init.method === "GET") {
+        return jsonResponse({
+          request_id: "r",
+          status: "success",
+          data: { items: [{ collection: "tasks", subject_type: "anon", subject_id: "*", actions: ["read"] }], total: 1, limit: 1, offset: 0 },
+        });
+      }
+      return jsonResponse({
+        request_id: "r",
+        status: "success",
+        data: { collection: "tasks", subject_type: "anon", subject_id: "*", actions: ["read"] },
+      });
+    });
+    const client = createServiceClient("https://h/v1/projects/prj_1", "key_service", { fetch: fetchFn });
+
+    const perms = await client.listPermissions("tasks");
+    expect(perms[0].subject_type).toBe("anon");
+
+    await client.setPermissions("tasks", { subjectType: "anon", actions: ["read"] });
+    expect(seen[1].method).toBe("PUT");
+    expect(seen[1].url).toContain("/database/collections/tasks/permissions");
+    expect(JSON.parse(seen[1].body)).toEqual({ subject_type: "anon", subject_id: "*", actions: ["read"] });
+
+    await client.deletePermissions("tasks", "anon");
+    expect(seen[2].method).toBe("DELETE");
+    expect(JSON.parse(seen[2].body)).toEqual({ subject_type: "anon", subject_id: "*" });
+  });
+
   it("has no upsert (the API has no upsert endpoint)", () => {
     const client = createClient("https://h/v1/projects/prj_1", "key_anon");
     expect((client.from("tasks") as unknown as Record<string, unknown>).upsert).toBeUndefined();

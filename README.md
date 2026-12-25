@@ -110,8 +110,29 @@ Batasan yang penting:
   Jangan panggil delete tanpa syarat pada collection production kecuali Anda yakin
   hasilnya.
 
-Collection dibuat dari dashboard atau API dengan service key. SQL editor tidak
-membuat collection. Model ini didokumentasikan di ADR 0012.
+Collection dibuat dari dashboard, API, atau SDK dengan service key. SQL editor
+tidak membuat collection. Model ini didokumentasikan di ADR 0012.
+
+### Schema & permissions (service client)
+
+Method bertipe untuk mengelola schema dan grant collection (server
+menolak anon/client key untuk semua ini):
+
+```ts
+await service.createCollection("notes", [{ name: "body", type: "string", required: true }]);
+await service.addField("notes", { name: "pinned", type: "boolean" });
+const collections = await service.listCollections();
+await service.setPermissions("notes", {
+  subjectType: "anon",
+  actions: ["read"],
+  // using/check: row-filter group opsional, mis. pemilik hanya bisa...
+});
+await service.deletePermissions("notes", "anon"); // subject_id tersimpan "*"
+await service.deleteCollection("notes");
+```
+
+Filter builder mendukung satu grup datar: semua kondisi digabung AND, atau
+OR setelah `.or()`. API tidak punya AND/OR campuran bersarang.
 
 ### Policy tetap berlaku
 

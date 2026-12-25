@@ -278,8 +278,8 @@ var OP_MAP = {
   is: "eq",
   isnot: "ne"
 };
-function toFilter(conditions) {
-  const group = { op: "and", conditions };
+function toFilter(conditions, op) {
+  const group = { op, conditions };
   return JSON.stringify(group);
 }
 var QueryBuilder = class {
@@ -290,6 +290,7 @@ var QueryBuilder = class {
   http;
   table;
   conditions = [];
+  groupOp = "and";
   sorts = [];
   rangeFrom;
   rangeCount;
@@ -339,6 +340,15 @@ var QueryBuilder = class {
   }
   isNot(field, value) {
     return this.add(field, "isnot", value);
+  }
+  /**
+   * Combine every condition added so far with OR instead of AND. The API
+   * filter is one flat group, so this flips the whole group: there is no
+   * mixed AND/OR nesting.
+   */
+  or() {
+    this.groupOp = "or";
+    return this;
   }
   order(field, opts = {}) {
     this.sorts.push({ field, desc: opts.ascending === false });
@@ -393,7 +403,7 @@ var QueryBuilder = class {
   }
   queryString() {
     const params = {};
-    if (this.conditions.length > 0) params.filter = toFilter(this.conditions);
+    if (this.conditions.length > 0) params.filter = toFilter(this.conditions, this.groupOp);
     if (this.sorts.length > 0) {
       params.sort = this.sorts.map((s) => `${s.desc ? "-" : ""}${s.field}`).join(",");
     }
@@ -668,11 +678,93 @@ var PantryClient = class {
   channel(name, options = {}) {
     return new RealtimeChannel(this.http, name, options);
   }
+  // --- Schema (collections & fields; server key required by the API) -------
+  /** List the project's collections with their fields. */
+  async listCollections() {
+    const data = await this.http.request(
+      "GET",
+      this.http.projectURL("database", "/collections")
+    );
+    return asList(data).items;
+  }
+  /** Fetch one collection (with fields) by name. */
+  async getCollection(name) {
+    return this.http.request(
+      "GET",
+      this.http.projectURL("database", `/collections/${encodeURIComponent(name)}`)
+    );
+  }
+  /** Create a collection with the given fields. */
+  async createCollection(name, fields) {
+    return this.http.request("POST", this.http.projectURL("database", "/collections"), {
+      body: { name, fields: fields.map(fieldBody) }
+    });
+  }
+  /** Delete a collection and all of its rows. */
+  async deleteCollection(name) {
+    await this.http.request(
+      "DELETE",
+      this.http.projectURL("database", `/collections/${encodeURIComponent(name)}`)
+    );
+  }
+  /** Add one field to an existing collection; returns the updated collection. */
+  async addField(collection, field) {
+    return this.http.request(
+      "POST",
+      this.http.projectURL("database", `/collections/${encodeURIComponent(collection)}/fields`),
+      { body: fieldBody(field) }
+    );
+  }
+  // --- Row permissions (server key required by the API) --------------------
+  /** List the grants (permissions) of one collection. */
+  async listPermissions(collection) {
+    const data = await this.http.request(
+      "GET",
+      this.http.projectURL("database", `/collections/${encodeURIComponent(collection)}/permissions`)
+    );
+    return asList(data).items;
+  }
+  /** Create or replace one subject's grant on a collection. */
+  async setPermissions(collection, permission) {
+    return this.http.request(
+      "PUT",
+      this.http.projectURL("database", `/collections/${encodeURIComponent(collection)}/permissions`),
+      {
+        body: {
+          subject_type: permission.subjectType,
+          subject_id: permission.subjectId ?? "*",
+          actions: permission.actions,
+          ...permission.using !== void 0 ? { using: permission.using } : {},
+          ...permission.check !== void 0 ? { check: permission.check } : {}
+        }
+      }
+    );
+  }
+  /**
+   * Remove every grant of one subject on a collection. For the `any`,
+   * `anon`, and `authenticated` role subjects, omit subjectId (stored as "*").
+   */
+  async deletePermissions(collection, subjectType, subjectId = "*") {
+    await this.http.request(
+      "DELETE",
+      this.http.projectURL("database", `/collections/${encodeURIComponent(collection)}/permissions`),
+      { body: { subject_type: subjectType, subject_id: subjectId } }
+    );
+  }
   /** Raw escape hatch for service-side administration (collections, buckets). */
   get httpClient() {
     return this.http;
   }
 };
+function fieldBody(field) {
+  return {
+    name: field.name,
+    type: field.type,
+    ...field.required !== void 0 ? { required: field.required } : {},
+    ...field.unique !== void 0 ? { unique: field.unique } : {},
+    ...field.default !== void 0 ? { default: field.default } : {}
+  };
+}
 function createClient(url, key, options = {}) {
   return new PantryClient(new HttpClient({ ...options, url, key }));
 }

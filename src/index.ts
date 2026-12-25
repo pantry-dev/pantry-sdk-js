@@ -11,10 +11,18 @@ export type { PantryClientOptions } from "./http";
 export type {
   Bucket,
   BucketView,
+  Collection,
+  CollectionField,
+  FieldInput,
+  FieldType,
   ListResult,
   PantrySession,
   PantryUser,
+  Permission,
+  PermissionAction,
+  PolicyFilter,
   Row,
+  SetPermissionInput,
   StorageObject,
   TokenPayload,
 } from "./types";

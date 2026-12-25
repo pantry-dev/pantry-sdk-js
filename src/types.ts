@@ -58,6 +58,62 @@ export interface StorageObject {
   updated_at: string;
 }
 
+export type FieldType =
+  | "string"
+  | "text"
+  | "integer"
+  | "float"
+  | "boolean"
+  | "datetime"
+  | "json";
+
+/** A collection field as accepted by createCollection/addField. */
+export interface FieldInput {
+  name: string;
+  type: FieldType;
+  required?: boolean;
+  unique?: boolean;
+  default?: string;
+}
+
+export interface CollectionField extends FieldInput {
+  required: boolean;
+  unique: boolean;
+  position: number;
+}
+
+export interface Collection {
+  id: string;
+  name: string;
+  fields: CollectionField[];
+  created_at: string;
+  updated_at: string;
+}
+
+export type PermissionAction = "create" | "read" | "update" | "delete";
+
+/** Row-policy filter group (`using`/`check`), e.g. `{"op":"and","conditions":[...]}`. */
+export type PolicyFilter = Record<string, unknown>;
+
+export interface Permission {
+  collection: string;
+  subject_type: string;
+  subject_id: string;
+  actions: PermissionAction[];
+  created_at: string;
+  using?: PolicyFilter;
+  check?: PolicyFilter;
+}
+
+export interface SetPermissionInput {
+  subjectType: "user" | "team" | "any" | "anon" | "authenticated";
+  /** Required for user/team; ignored (stored as "*") for any/anon/authenticated. */
+  subjectId?: string;
+  actions: PermissionAction[];
+  using?: PolicyFilter;
+  check?: PolicyFilter;
+}
+
 export interface BucketView extends Omit<Bucket, "max_file_mb"> {
   max_file_mb: number | null;
   objects: StorageObject[];

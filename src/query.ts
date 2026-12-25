@@ -34,8 +34,8 @@ const OP_MAP: Record<string, string> = {
   isnot: "ne",
 };
 
-function toFilter(conditions: Condition[]): string {
-  const group: Group = { op: "and", conditions };
+function toFilter(conditions: Condition[], op: "and" | "or"): string {
+  const group: Group = { op, conditions };
   return JSON.stringify(group);
 }
 
@@ -48,6 +48,7 @@ function toFilter(conditions: Condition[]): string {
  */
 export class QueryBuilder<RowType = Row> implements PromiseLike<{ data: RowType[]; error: null }> {
   private conditions: Condition[] = [];
+  private groupOp: "and" | "or" = "and";
   private sorts: { field: string; desc: boolean }[] = [];
   private rangeFrom?: number;
   private rangeCount?: number;
@@ -104,6 +105,16 @@ export class QueryBuilder<RowType = Row> implements PromiseLike<{ data: RowType[
   }
   isNot(field: string, value: unknown): this {
     return this.add(field, "isnot", value);
+  }
+
+  /**
+   * Combine every condition added so far with OR instead of AND. The API
+   * filter is one flat group, so this flips the whole group: there is no
+   * mixed AND/OR nesting.
+   */
+  or(): this {
+    this.groupOp = "or";
+    return this;
   }
 
   order(field: string, opts: { ascending?: boolean } = {}): this {
@@ -173,7 +184,7 @@ export class QueryBuilder<RowType = Row> implements PromiseLike<{ data: RowType[
 
   private queryString(): string {
     const params: Record<string, string | number | undefined> = {};
-    if (this.conditions.length > 0) params.filter = toFilter(this.conditions);
+    if (this.conditions.length > 0) params.filter = toFilter(this.conditions, this.groupOp);
     if (this.sorts.length > 0) {
       params.sort = this.sorts
         .map((s) => `${s.desc ? "-" : ""}${s.field}`)

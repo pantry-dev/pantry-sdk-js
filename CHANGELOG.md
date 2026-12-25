@@ -22,6 +22,12 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
   throwaway project on a real Pantry server and exercises the SDK end
   to end (insert array, filtered select/count, update, policy denial,
   SQL, delete).
+- Typed database schema & permissions on the client: `listCollections`,
+  `getCollection`, `createCollection`, `deleteCollection`, `addField`,
+  `listPermissions`, `setPermissions`, `deletePermissions` (service key
+  required by the API).
+- Query builder `or()`: combines the flat filter group with OR instead
+  of AND.
 
 ### Removed
 
