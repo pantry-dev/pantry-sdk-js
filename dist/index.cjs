@@ -296,7 +296,6 @@ var QueryBuilder = class {
   singleId;
   mode = "select";
   payload;
-  countRequested = false;
   add(field, op, value, values) {
     const mapped = OP_MAP[op] ?? op;
     if (mapped === "in" || mapped === "nin") {
@@ -354,8 +353,12 @@ var QueryBuilder = class {
     if (to !== void 0) this.rangeCount = to - from + 1;
     return this;
   }
+  /**
+   * Supabase-style marker kept for chaining compatibility. The list endpoint
+   * always returns the filtered total server-side, so every select result
+   * carries it as `count` whether or not count() was called.
+   */
   count() {
-    this.countRequested = true;
     return this;
   }
   /** Fetch one row by id. */
@@ -373,9 +376,6 @@ var QueryBuilder = class {
     this.mode = "update";
     this.payload = values;
     return this;
-  }
-  upsert(values) {
-    return this.insert(values);
   }
   delete() {
     this.mode = "delete";
@@ -410,9 +410,12 @@ var QueryBuilder = class {
   }
   async execute() {
     if (this.mode === "insert") {
-      const values = Array.isArray(this.payload) ? this.payload[0] : this.payload;
-      const created = await this.http.request("POST", this.rowsPath(), { body: values });
-      return { data: [created], error: null };
+      const values = Array.isArray(this.payload) ? this.payload : [this.payload];
+      const created = [];
+      for (const value of values) {
+        created.push(await this.http.request("POST", this.rowsPath(), { body: value }));
+      }
+      return { data: created, error: null, count: created.length };
     }
     if (this.mode === "update") {
       if (!this.singleId) {
@@ -425,32 +428,33 @@ var QueryBuilder = class {
           });
           updated.push(data3);
         }
-        return { data: updated, error: null };
+        return { data: updated, error: null, count: updated.length };
       }
       const data2 = await this.http.request(
         "PATCH",
         this.rowsPath(`/${encodeURIComponent(this.singleId)}`),
         { body: this.payload }
       );
-      return { data: [data2], error: null };
+      return { data: [data2], error: null, count: 1 };
     }
     if (this.mode === "delete") {
       if (this.singleId) {
         await this.http.request("DELETE", this.rowsPath(`/${encodeURIComponent(this.singleId)}`));
-        return { data: [], error: null };
+        return { data: [], error: null, count: 0 };
       }
       const listed = await this.listForUpdate();
       for (const row of listed) {
         const id = String(row._id);
         await this.http.request("DELETE", this.rowsPath(`/${encodeURIComponent(id)}`));
       }
-      return { data: [], error: null };
+      return { data: [], error: null, count: listed.length };
     }
     const data = await this.http.request(
       "GET",
       `${this.rowsPath()}${this.queryString()}`
     );
-    return { data: asList(data).items, error: null };
+    const list = asList(data);
+    return { data: list.items, error: null, count: list.total };
   }
   async listForUpdate() {
     const data = await this.http.request(

@@ -99,7 +99,13 @@ Batasan yang penting:
 - `_id`, `_created_at`, dan `_updated_at` read-only. Jangan menulisnya manual.
 - `update` pada SDK menyelesaikan row yang cocok lalu memPATCH satu per satu;
   API tidak menyediakan bulk update. `insert` dengan array juga membuat row satu
-  per satu.
+  per satu (POST per row, berurutan). Jika row ke-n gagal, error dilempar dan
+  row-row sebelumnya tetap tersimpan — tidak ada transaksi rollback.
+- Hasil select membawa `count`, yaitu total baris yang cocok dengan filter dari
+  envelope server (`total`), bukan jumlah baris pada halaman ini. `.count()`
+  dipertahankan untuk kompatibilitas rantai gaya Supabase; total selalu ada.
+- Tidak ada `upsert()`: API tidak menyediakan endpoint upsert. Gunakan
+  `insert()` untuk membuat dan `update()`/`byId()` untuk mengubah.
 - `delete()` memerlukan filter atau cara menargetkan row yang didukung builder.
   Jangan panggil delete tanpa syarat pada collection production kecuali Anda yakin
   hasilnya.

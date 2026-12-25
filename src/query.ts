@@ -54,7 +54,6 @@ export class QueryBuilder<RowType = Row> implements PromiseLike<{ data: RowType[
   private singleId?: string;
   private mode: "select" | "insert" | "update" | "delete" = "select";
   private payload: unknown;
-  private countRequested = false;
 
   constructor(
     private readonly http: HttpClient,
@@ -123,8 +122,12 @@ export class QueryBuilder<RowType = Row> implements PromiseLike<{ data: RowType[
     return this;
   }
 
+  /**
+   * Supabase-style marker kept for chaining compatibility. The list endpoint
+   * always returns the filtered total server-side, so every select result
+   * carries it as `count` whether or not count() was called.
+   */
   count(): this {
-    this.countRequested = true;
     return this;
   }
 
@@ -147,10 +150,6 @@ export class QueryBuilder<RowType = Row> implements PromiseLike<{ data: RowType[
     return this;
   }
 
-  upsert(values: Record<string, unknown>): this {
-    return this.insert(values);
-  }
-
   delete(): this {
     this.mode = "delete";
     return this;
@@ -161,8 +160,8 @@ export class QueryBuilder<RowType = Row> implements PromiseLike<{ data: RowType[
     return this;
   }
 
-  then<TResult1 = { data: RowType[]; error: null }, TResult2 = never>(
-    onfulfilled?: ((value: { data: RowType[]; error: null }) => TResult1 | PromiseLike<TResult1>) | null,
+  then<TResult1 = { data: RowType[]; error: null; count: number }, TResult2 = never>(
+    onfulfilled?: ((value: { data: RowType[]; error: null; count: number }) => TResult1 | PromiseLike<TResult1>) | null,
     onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
   ): PromiseLike<TResult1 | TResult2> {
     return this.execute().then(onfulfilled, onrejected);
@@ -193,11 +192,17 @@ export class QueryBuilder<RowType = Row> implements PromiseLike<{ data: RowType[
     return { data: (data ?? null) as RowType | null, error: null };
   }
 
-  private async execute(): Promise<{ data: RowType[]; error: null }> {
+  private async execute(): Promise<{ data: RowType[]; error: null; count: number }> {
     if (this.mode === "insert") {
-      const values = Array.isArray(this.payload) ? this.payload[0] : (this.payload as Record<string, unknown>);
-      const created = await this.http.request<RowType>("POST", this.rowsPath(), { body: values });
-      return { data: [created], error: null };
+      // The API creates one row per POST. An array payload is inserted row by
+      // row in order; a failure midway throws and leaves earlier rows in place
+      // (there is no transaction to roll back).
+      const values = (Array.isArray(this.payload) ? this.payload : [this.payload]) as Record<string, unknown>[];
+      const created: RowType[] = [];
+      for (const value of values) {
+        created.push(await this.http.request<RowType>("POST", this.rowsPath(), { body: value }));
+      }
+      return { data: created, error: null, count: created.length };
     }
     if (this.mode === "update") {
       if (!this.singleId) {
@@ -211,32 +216,33 @@ export class QueryBuilder<RowType = Row> implements PromiseLike<{ data: RowType[
           });
           updated.push(data);
         }
-        return { data: updated, error: null };
+        return { data: updated, error: null, count: updated.length };
       }
       const data = await this.http.request<RowType>(
         "PATCH",
         this.rowsPath(`/${encodeURIComponent(this.singleId)}`),
         { body: this.payload },
       );
-      return { data: [data], error: null };
+      return { data: [data], error: null, count: 1 };
     }
     if (this.mode === "delete") {
       if (this.singleId) {
         await this.http.request<unknown>("DELETE", this.rowsPath(`/${encodeURIComponent(this.singleId)}`));
-        return { data: [], error: null };
+        return { data: [], error: null, count: 0 };
       }
       const listed = await this.listForUpdate();
       for (const row of listed) {
         const id = String((row as Row)._id);
         await this.http.request<unknown>("DELETE", this.rowsPath(`/${encodeURIComponent(id)}`));
       }
-      return { data: [], error: null };
+      return { data: [], error: null, count: listed.length };
     }
     const data = await this.http.request<ListResult<RowType>>(
       "GET",
       `${this.rowsPath()}${this.queryString()}`,
     );
-    return { data: asList(data).items, error: null };
+    const list = asList(data);
+    return { data: list.items, error: null, count: list.total };
   }
 
   private async listForUpdate(): Promise<RowType[]> {

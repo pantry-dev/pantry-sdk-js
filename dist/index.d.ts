@@ -163,7 +163,6 @@ declare class QueryBuilder<RowType = Row> implements PromiseLike<{
     private singleId?;
     private mode;
     private payload;
-    private countRequested;
     constructor(http: HttpClient, table: string);
     private add;
     eq(field: string, value: unknown): this;
@@ -182,6 +181,11 @@ declare class QueryBuilder<RowType = Row> implements PromiseLike<{
     }): this;
     limit(count: number): this;
     range(from: number, to?: number): this;
+    /**
+     * Supabase-style marker kept for chaining compatibility. The list endpoint
+     * always returns the filtered total server-side, so every select result
+     * carries it as `count` whether or not count() was called.
+     */
     count(): this;
     /** Fetch one row by id. */
     byId(id: string): Promise<{
@@ -190,16 +194,17 @@ declare class QueryBuilder<RowType = Row> implements PromiseLike<{
     }>;
     insert(values: Record<string, unknown> | Record<string, unknown>[]): this;
     update(values: Record<string, unknown>): this;
-    upsert(values: Record<string, unknown>): this;
     delete(): this;
     /** Supabase compatibility no-op (Pantry returns rows directly). */
     select(_columns?: string): this;
     then<TResult1 = {
         data: RowType[];
         error: null;
+        count: number;
     }, TResult2 = never>(onfulfilled?: ((value: {
         data: RowType[];
         error: null;
+        count: number;
     }) => TResult1 | PromiseLike<TResult1>) | null, onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null): PromiseLike<TResult1 | TResult2>;
     private rowsPath;
     private queryString;

@@ -76,6 +76,52 @@ describe("createClient", () => {
     expect(data[0]).toMatchObject({ _id: "rec_9" });
   });
 
+  it("insert with an array POSTs every row in order", async () => {
+    const bodies: string[] = [];
+    const fetchFn = makeFetch((_url, init) => {
+      bodies.push(String(init.body));
+      const title = (JSON.parse(String(init.body)) as { title: string }).title;
+      return jsonResponse({ request_id: "r8", status: "success", data: { _id: `rec_${title}`, title } }, 201);
+    });
+    const client = createServiceClient("https://h/v1/projects/prj_1", "key_service", { fetch: fetchFn });
+    const { data, count } = await client.from("tasks").insert([{ title: "a" }, { title: "b" }]);
+    expect(bodies).toEqual([JSON.stringify({ title: "a" }), JSON.stringify({ title: "b" })]);
+    expect(data.map((r) => r.title)).toEqual(["a", "b"]);
+    expect(count).toBe(2);
+  });
+
+  it("insert with an empty array makes no request", async () => {
+    let calls = 0;
+    const fetchFn = makeFetch(() => {
+      calls++;
+      return jsonResponse({ _id: "rec_x" }, 201);
+    });
+    const client = createClient("https://h/v1/projects/prj_1", "key_anon", { fetch: fetchFn });
+    const { data, count } = await client.from("tasks").insert([]);
+    expect(calls).toBe(0);
+    expect(data).toEqual([]);
+    expect(count).toBe(0);
+  });
+
+  it("select result carries the envelope total as count", async () => {
+    const fetchFn = makeFetch(() =>
+      jsonResponse({
+        request_id: "r6",
+        status: "success",
+        data: { items: [{ _id: "rec_1" }, { _id: "rec_2" }], total: 42, limit: 2, offset: 0 },
+      }),
+    );
+    const client = createClient("https://h/v1/projects/prj_1", "key_anon", { fetch: fetchFn });
+    const { data, count } = await client.from("tasks").count().limit(2);
+    expect(data).toHaveLength(2);
+    expect(count).toBe(42);
+  });
+
+  it("has no upsert (the API has no upsert endpoint)", () => {
+    const client = createClient("https://h/v1/projects/prj_1", "key_anon");
+    expect((client.from("tasks") as unknown as Record<string, unknown>).upsert).toBeUndefined();
+  });
+
   it("throws PantryError with status and code", async () => {
     const fetchFn = makeFetch(() =>
       jsonResponse(
