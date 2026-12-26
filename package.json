@@ -1,6 +1,6 @@
 {
   "name": "@shifyannn/pantry-sdk",
-  "version": "0.2.2",
+  "version": "0.2.1",
   "description": "Official TypeScript client for Pantry projects (database, auth, storage).",
   "type": "module",
   "main": "./dist/index.cjs",
