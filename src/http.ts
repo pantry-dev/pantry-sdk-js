@@ -92,6 +92,20 @@ export class HttpClient {
     return this.accessToken;
   }
 
+  /**
+   * The configured API key, for transports that cannot set headers
+   * (EventSource). Only safe to expose for a publishable client key; the
+   * server ignores a server key presented in a URL.
+   */
+  apiKeyValue(): string | undefined {
+    return this.apiKey;
+  }
+
+  /** The current end-user access token, for EventSource URLs. */
+  accessTokenValue(): string | undefined {
+    return this.token();
+  }
+
   async request<T>(
     method: string,
     url: string,

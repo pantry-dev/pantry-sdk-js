@@ -62,6 +62,13 @@ export class RealtimeChannel {
       table: table || this.name,
       ...(event && event !== "*" ? { event } : {}),
       ...(this.options.clientID ? { client: this.options.clientID } : {}),
+      // EventSource cannot set headers, so the subscribe endpoint also
+      // accepts the publishable client key and the end-user token in the
+      // query string. A server key here is ignored by the server.
+      ...(this.http.apiKeyValue() ? { key: this.http.apiKeyValue() as string } : {}),
+      ...(this.http.accessTokenValue()
+        ? { access_token: this.http.accessTokenValue() as string }
+        : {}),
     });
     const url = `${this.http.projectURL("realtime", "/subscribe")}?${params.toString()}`;
     const Ctor = this.options.eventSource ?? globalThis.EventSource;

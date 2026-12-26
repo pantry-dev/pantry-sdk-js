@@ -255,6 +255,32 @@ describe("createClient", () => {
     expect(calls).toBe(0);
   });
 
+  it("realtime subscribe puts the key and token in the EventSource URL", async () => {
+    let seenUrl = "";
+    class FakeEventSource {
+      constructor(url: string) {
+        seenUrl = url;
+      }
+      addEventListener() {}
+      close() {}
+    }
+    const fetchFn = makeFetch(() => jsonResponse({ request_id: "r9", status: "success", data: {} }));
+    const client = createClient("https://h/v1/projects/prj_1", "key_anon_123", {
+      fetch: fetchFn,
+      accessToken: () => "tok-abc",
+    });
+    await client
+      .channel("tasks", { eventSource: FakeEventSource as never })
+      .on("postgres_changes", { event: "INSERT", table: "tasks" }, () => {})
+      .subscribe();
+    const url = new URL(seenUrl);
+    expect(url.pathname).toBe("/v1/projects/prj_1/realtime/subscribe");
+    expect(url.searchParams.get("table")).toBe("tasks");
+    expect(url.searchParams.get("event")).toBe("INSERT");
+    expect(url.searchParams.get("key")).toBe("key_anon_123");
+    expect(url.searchParams.get("access_token")).toBe("tok-abc");
+  });
+
   it("storage upload hits the object path", async () => {
     let seenUrl = "";
     const fetchFn = makeFetch((url) => {
